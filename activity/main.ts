@@ -357,6 +357,7 @@ function render(): void {
   const tabs = games
     .map((x) => `<button class="tab${x.id === view ? " on" : ""}" data-view="${x.id}">${esc(tabLabel(x))}</button>`)
     .concat(`<button class="tab${view === "start" ? " on" : ""}" data-view="start">+ New</button>`)
+    .concat(`<button class="tab sound" data-sound="1" title="${muted ? "Sound off" : "Sound on"}">${muted ? "🔇" : "🔊"}</button>`)
     .join("");
 
   if (!g) {
@@ -491,6 +492,10 @@ async function giveUp(g: GameView): Promise<void> {
   }
 }
 
+// Any tap or key press lets the board make sounds from then on.
+document.addEventListener("pointerdown", unlockAudio, true);
+document.addEventListener("keydown", unlockAudio, true);
+
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -502,10 +507,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("click", (e) => {
-  const el = (e.target as HTMLElement).closest("[data-key],[data-view],[data-go],[data-toggle],[data-mode],[data-start],[data-lobby],[data-giveup]") as HTMLElement | null;
+  const el = (e.target as HTMLElement).closest("[data-key],[data-view],[data-go],[data-toggle],[data-mode],[data-start],[data-lobby],[data-giveup],[data-sound]") as HTMLElement | null;
   if (!el) return;
   const d = el.dataset;
-  if (d.key) press(d.key);
+  if (d.sound) toggleMute();
+  else if (d.key) press(d.key);
   else if (d.view || d.go) {
     view = (d.view ?? d.go)!;
     giveUpArmed = false;
@@ -530,6 +536,78 @@ document.addEventListener("click", (e) => {
   (document.activeElement as HTMLElement | null)?.blur?.();
 });
 
+// ---------- Sound ----------
+// A short chime when someone else guesses: a teammate in collab, or another
+// player in vs. Your own guesses stay quiet. Made in the browser, no audio files.
+
+let muted = false;
+try {
+  muted = localStorage.getItem("wordy-muted") === "1";
+} catch {
+  // Storage can be blocked; then the choice lasts until the board closes.
+}
+let audio: AudioContext | null = null;
+
+/** Browsers only allow sound after you've clicked or typed, so set it up then. */
+function unlockAudio(): void {
+  if (!audio) {
+    try {
+      audio = new AudioContext();
+    } catch {
+      return;
+    }
+  }
+  if (audio.state === "suspended") void audio.resume();
+}
+
+function chime(): void {
+  if (muted || !audio || audio.state !== "running") return;
+  const t = audio.currentTime;
+  // Two soft bell notes.
+  [660, 880].forEach((freq, i) => {
+    const osc = audio!.createOscillator();
+    const gain = audio!.createGain();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    const start = t + i * 0.12;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(0.18, start + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.35);
+    osc.connect(gain).connect(audio!.destination);
+    osc.start(start);
+    osc.stop(start + 0.4);
+  });
+}
+
+function toggleMute(): void {
+  muted = !muted;
+  try {
+    localStorage.setItem("wordy-muted", muted ? "1" : "0");
+  } catch {
+    // See above.
+  }
+  if (!muted) chime();
+  render();
+}
+
+/** Guesses made by other people in each game: the team's guesses in collab, everyone else's in vs. */
+function othersGuesses(s: State): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const g of s.games) {
+    if (g.mode === "collab") out[g.id] = g.guesses.length;
+    else if (g.mode === "vs") out[g.id] = g.opponents.reduce((n, o) => n + o.guessCount, 0);
+  }
+  return out;
+}
+
+/** True if someone else guessed since the last state we had. */
+function someoneGuessed(before: State | null, after: State): boolean {
+  if (!before) return false;
+  const was = othersGuesses(before);
+  const now = othersGuesses(after);
+  return Object.keys(now).some((id) => id in was && now[id] > was[id]);
+}
+
 // ---------- Live updates ----------
 
 async function refresh(): Promise<void> {
@@ -537,6 +615,7 @@ async function refresh(): Promise<void> {
   try {
     const next = await api<State>(`/state?guild=${encodeURIComponent(guildId)}&channel=${encodeURIComponent(channelId)}`);
     if (busy) return;
+    if (someoneGuessed(state, next)) chime();
     state = next;
     render();
   } catch (err) {
