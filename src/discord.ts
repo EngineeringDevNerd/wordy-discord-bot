@@ -199,8 +199,35 @@ export function editOriginal(i: Interaction, body: MessageBody, files?: FileUplo
   return webhook(i, "PATCH", "/messages/@original", body, files);
 }
 
-/** Post a message in a channel as the bot (needs the bot token). Errors are logged, never thrown. */
-export async function postToChannel(botToken: string, channelId: string, body: MessageBody, files: FileUpload[] = []): Promise<boolean> {
+/** The id of the reply to a slash command, so we can find that message later. Null if Discord won't say. */
+export async function originalMessageId(i: Interaction): Promise<string | null> {
+  try {
+    const res = await fetch(`https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}/messages/@original`);
+    if (!res.ok) return null;
+    return ((await res.json()) as { id?: string }).id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Edit one of the bot's messages (needs the bot token). Returns false if it couldn't. */
+export async function editChannelMessage(botToken: string, channelId: string, messageId: string, body: MessageBody): Promise<boolean> {
+  try {
+    const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`, {
+      method: "PATCH",
+      headers: { authorization: `Bot ${botToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...body, allowed_mentions: body.allowed_mentions ?? NO_PINGS }),
+    });
+    if (!res.ok) console.error("Editing message failed", res.status, await res.text());
+    return res.ok;
+  } catch (err) {
+    console.error("Editing message failed", err);
+    return false;
+  }
+}
+
+/** Post a message in a channel as the bot (needs the bot token). Returns the new message's id, or null. Errors are logged, never thrown. */
+export async function postToChannel(botToken: string, channelId: string, body: MessageBody, files: FileUpload[] = []): Promise<string | null> {
   const url = `https://discord.com/api/v10/channels/${channelId}/messages`;
   const payload: Record<string, unknown> = { ...body, allowed_mentions: body.allowed_mentions ?? NO_PINGS };
   const auth = { authorization: `Bot ${botToken}` };
@@ -211,11 +238,14 @@ export async function postToChannel(botToken: string, channelId: string, body: M
         ? { method: "POST", headers: auth, body: withFiles(payload, payload, files) }
         : { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(payload) },
     );
-    if (!res.ok) console.error("Posting to channel failed", res.status, await res.text());
-    return res.ok;
+    if (!res.ok) {
+      console.error("Posting to channel failed", res.status, await res.text());
+      return null;
+    }
+    return ((await res.json()) as { id?: string }).id ?? null;
   } catch (err) {
     console.error("Posting to channel failed", err);
-    return false;
+    return null;
   }
 }
 
