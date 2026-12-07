@@ -1,4 +1,4 @@
-name = "wordle-discord-bot"
+name = "wordy-discord-bot"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
 
@@ -20,7 +20,7 @@ database_name = "wordle"
 database_id = "fe344faf-4884-452b-9c76-c4914205e00f"
 
 # Keep the bot's logs so you can read them later in the Cloudflare dashboard
-# (Workers & Pages → wordle-discord-bot → Logs). Free plan includes this.
+# (Workers & Pages → wordy-discord-bot → Logs). Free plan includes this.
 [observability]
 enabled = true
 
