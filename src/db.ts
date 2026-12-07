@@ -117,6 +117,22 @@ export class Store {
       .first<Game>();
   }
 
+  /**
+   * For the board app: the user's solo games and the channel's collab/vs games,
+   * running or finished since `since`. Newest first.
+   */
+  async boardGames(channelId: string, userId: string, since: number): Promise<Game[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT * FROM games WHERE channel_id = ? AND (mode != 'solo' OR host_id = ?)
+         AND (status IN ('lobby','active') OR ended_at >= ?)
+         ORDER BY created_at DESC LIMIT 6`,
+      )
+      .bind(channelId, userId, since)
+      .all<Game>();
+    return results;
+  }
+
   /** Each variant (Classic, Long, Multi, Long Multi) has its own daily puzzle. */
   async hasPlayedDailySolo(userId: string, day: string, v: Variant): Promise<boolean> {
     const row = await this.db

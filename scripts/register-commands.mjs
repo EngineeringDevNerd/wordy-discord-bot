@@ -92,6 +92,7 @@ const commands = [
       { name: "collab", description: "Start a shared board for everyone here (always a random word)", type: SUBCOMMAND, options: [longChoice, multiChoice, hardChoice] },
       { name: "vs", description: "Open a lobby to race others on the same word", type: SUBCOMMAND, options: startOptions },
       { name: "board", description: "Show your current board", type: SUBCOMMAND },
+      { name: "open", description: "Pop up a board you can type guesses straight into", type: SUBCOMMAND },
       { name: "end", description: "Give up your solo game, or end the channel's game (host or mods)", type: SUBCOMMAND },
       { name: "help", description: "How to play", type: SUBCOMMAND },
     ],
@@ -132,6 +133,16 @@ const commands = [
 const url = guildId
   ? `https://discord.com/api/v10/applications/${appId}/guilds/${guildId}/commands`
   : `https://discord.com/api/v10/applications/${appId}/commands`;
+
+// Turning on Activities gives the app a "Launch" command (an Entry Point).
+// Discord refuses a global update that would delete it, so keep it.
+if (!guildId) {
+  const existing = await fetch(url, { headers: { authorization: `Bot ${token}` } });
+  if (existing.ok) {
+    const entry = (await existing.json()).find((c) => c.type === 4);
+    if (entry) commands.push(entry);
+  }
+}
 
 const res = await fetch(url, {
   method: "PUT",

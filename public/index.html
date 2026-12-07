@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Wordy</title>
+<style>
+  :root {
+    --bg: #121213; --panel: #1f1f21; --text: #f2f3f5; --muted: #9a9ca3; --outline: #3a3a3c; --filled: #565758;
+    --correct: #538d4e; --present: #b59f3b; --absent: #3a3a3c; --key: #818384; --accent: #538d4e;
+    --tile: 52px; --gap: 5px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; user-select: none; -webkit-user-select: none; }
+  #app { height: 100%; display: flex; flex-direction: column; }
+  #tabs { display: flex; gap: 6px; padding: 8px 10px 0; overflow-x: auto; flex: none; }
+  .tab { background: var(--panel); color: var(--muted); border: 0; border-radius: 14px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .tab.on { background: var(--accent); color: white; font-weight: 600; }
+  #head { text-align: center; padding: 6px 10px 0; flex: none; }
+  #title { font-weight: 700; font-size: 16px; }
+  #sub { color: var(--muted); font-size: 13px; min-height: 18px; }
+  #middle { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 18px; padding: 6px 10px; }
+  #boards { display: flex; gap: calc(var(--gap) * 3); }
+  #boards.grid { display: grid; grid-template-columns: auto auto; }
+  .board { display: grid; gap: var(--gap); }
+  .board.solved { opacity: .55; }
+  .r { display: flex; gap: var(--gap); align-items: center; position: relative; }
+  .t { width: var(--tile); height: var(--tile); border: 2px solid var(--outline); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: calc(var(--tile) * .55); text-transform: uppercase; border-radius: 3px; }
+  .t.f { border-color: var(--filled); animation: pop .08s; }
+  .t.correct, .t.present, .t.absent { border-color: transparent; }
+  .t.correct { background: var(--correct); } .t.present { background: var(--present); } .t.absent { background: var(--absent); }
+  .t.flip { animation: flip .45s ease both; }
+  .r.shake { animation: shake .4s; }
+  .by { position: absolute; left: 100%; margin-left: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  @keyframes pop { 50% { transform: scale(1.1); } }
+  @keyframes flip { 0% { transform: rotateX(90deg); } 100% { transform: rotateX(0); } }
+  @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+  #side { display: flex; flex-direction: column; gap: 8px; max-height: 100%; overflow-y: auto; }
+  .opp { background: var(--panel); border-radius: 8px; padding: 8px 10px; min-width: 130px; }
+  .opp .n { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .opp .s { color: var(--muted); font-size: 12px; }
+  .mini { display: grid; gap: 2px; margin-top: 4px; }
+  .mini .m { width: 11px; height: 11px; border-radius: 2px; background: #2a2a2c; }
+  .mini .m.correct { background: var(--correct); } .mini .m.present { background: var(--present); } .mini .m.absent { background: #4a4a4c; }
+  #kb { flex: none; padding: 4px 6px 10px; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+  .kr { display: flex; gap: 5px; width: 100%; max-width: 520px; justify-content: center; }
+  .k { flex: 1; max-width: 44px; height: 50px; border: 0; border-radius: 5px; background: var(--key); color: white; font: inherit; font-weight: 700; font-size: 15px; text-transform: uppercase; cursor: pointer; position: relative; overflow: hidden; padding: 0; }
+  .k.wide { max-width: 68px; flex: 1.5; font-size: 12px; }
+  .k.correct { background: var(--correct); } .k.present { background: var(--present); } .k.absent { background: var(--absent); color: #8a8a8e; }
+  .k .q { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  .k .q span { background: var(--key); } .k .q span.correct { background: var(--correct); } .k .q span.present { background: var(--present); } .k .q span.absent { background: var(--absent); } .k .q span.done { background: #2b2b2d; }
+  .k .l { position: relative; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+  .k:active { filter: brightness(1.2); }
+  .card { background: var(--panel); border-radius: 10px; padding: 14px 16px; max-width: 440px; width: 100%; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { margin: 0; font-size: 18px; } .card p { margin: 0; color: var(--muted); }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  button.b { flex: 1; background: #3a3d45; color: var(--text); border: 0; border-radius: 8px; padding: 9px 10px; font: inherit; font-weight: 600; cursor: pointer; }
+  button.b:hover { background: #474b55; }
+  button.b.primary { background: var(--accent); color: white; }
+  button.b.small { flex: none; padding: 5px 10px; font-size: 13px; }
+  button.b:disabled { opacity: .45; cursor: default; }
+  .toggles { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tg { background: #2b2b2d; color: var(--muted); border: 2px solid transparent; border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  .tg.on { border-color: var(--accent); color: var(--text); }
+  .result { text-align: center; font-weight: 700; }
+  .answers { color: var(--muted); font-size: 13px; text-align: center; }
+  #toast { position: fixed; left: 50%; top: 100px; transform: translateX(-50%); max-width: min(480px, 92vw); background: #f2f3f5; color: #121213; padding: 9px 14px; border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.5); font-size: 14px; font-weight: 600; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 50; text-align: center; white-space: pre-line; }
+  #toast.show { opacity: 1; }
+  #loading { margin: auto; color: var(--muted); text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="loading">Loading the board…</div>
+</div>
+<div id="toast"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

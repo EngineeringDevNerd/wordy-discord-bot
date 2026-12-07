@@ -13,6 +13,8 @@ Two options change the puzzle itself, and work in all three ways to play:
 - **Long**: 6-letter words instead of 5.
 - **Multi**: find **4 words at once** in **9 guesses** (8 in hard mode). Every guess is played on all four boards. A board stops once its word is found, and you win when all four are found. Combine it with Long for four 6-letter words.
 
+**Pop-up board**: press **Open board** under a game (or type `/wordy open`) and a real Wordy board pops up inside Discord. Type your guess straight into the tiles and press Enter, no `/guess` needed. It works with every game type.
+
 The bot draws your board as a picture with big colored tiles, with the keyboard underneath showing which letters you've used. Letters you've already found in the right spot are outlined in green in your next row as a reminder.
 
 Each game uses either the **daily word** (the same word for everyone that day) or a **random word**. A new daily word starts at midnight Central Time. You can change that, see [Changing the time zone](#changing-the-time-zone).
@@ -28,6 +30,7 @@ The bot runs on Cloudflare Workers and stores games in Cloudflare D1. Both are f
 | `/wordy vs` | Open a vs lobby. Others press **Join**, then the host presses **Start** |
 | `/guess word` | Make a guess (5 letters, or 6 in a Long game) |
 | `/wordy board` | Show your current board |
+| `/wordy open` | Pop up a board you can type guesses straight into (see below) |
 | `/wordy end` | Give up your solo game, or end the channel's game (host or moderators only) |
 | `/wordy help` | How to play |
 | `/stats` | Your daily-word stats and guess distribution. Add `player:` to see someone else's, and `mode:` for Long, Multi or Long Multi |
@@ -49,6 +52,19 @@ A few rules worth knowing:
 - In vs, the clock starts when the host presses **Start**, and nobody can join after that.
 - If you're in more than one game in the same channel, `/guess` goes to your vs game first, then your solo game, then the collab game.
 - A shared game nobody finishes is cleared out automatically after 24 hours when someone starts a new one.
+
+### The pop-up board
+
+Press **Open board** under a game the bot posts, or type `/wordy open`. A board opens inside Discord, on desktop, mobile, or in the browser.
+
+- Type on your keyboard and press **Enter**, or tap the on-screen keyboard (it's colored green, yellow and gray as you go; in Multi each key shows one corner per board). Words that aren't allowed shake and tell you why.
+- It shows your games in that channel, one tab each: your solo game, the channel's collab game, and your vs game. **+ New** starts a solo game (daily or random, with Long, Multi and Hard toggles). Collab and vs games still start in the chat with `/wordy collab` and `/wordy vs`, since they need the Join/Start lobby.
+- Guesses work exactly like `/guess`, and post in the channel the same way: collab guesses post the board for everyone, solo and vs guesses stay private, and finishing posts the usual result (squares only for the daily word).
+- Your solo and vs boards are only ever shown to you. In vs you see the other players' colored squares, never their letters.
+- It updates by itself every couple of seconds, so you see teammates' collab guesses and how your vs opponents are doing.
+- You can switch between the board and slash commands whenever you like.
+
+Discord only lets people open a home-made Activity (one that hasn't been through Discord's app review) if they're on the app's team or added as an **App Tester**, and only in servers with fewer than 25 members. Everyone else can keep playing with the slash commands. See [Step 9](#step-9-turn-on-the-pop-up-board).
 
 ### Stats and the leaderboard
 
@@ -199,6 +215,36 @@ Leaving out `DISCORD_GUILD_ID` registers the commands for every server the bot i
 
 In any channel, type `/wordy solo`. You should see an empty board. Then try `/guess crane`.
 
+### Step 9: Turn on the pop-up board
+
+This is a few one-time settings in the Discord Developer Portal (https://discord.com/developers/applications, then pick your app), plus two secrets for Cloudflare. Run the commands in PowerShell in the `wordle-discord-bot` folder.
+
+1. **Bot permissions.** In **Installation → Default Install Settings → Guild Install**, add the scope `bot` next to `applications.commands`. Under **Permissions**, pick **View Channels**, **Send Messages** and **Attach Files**. Click **Save Changes**, then open the **Install Link** again and authorize it for your server. (The bot needs these to post guesses made on the board.)
+2. **Client secret.** On the **OAuth2** page, click **Reset Secret** and copy it. While you're there, under **Redirects**, add `https://127.0.0.1` and save (Discord requires one redirect, even though the board doesn't use it). Then run:
+   ```powershell
+   npx wrangler secret put DISCORD_CLIENT_SECRET
+   ```
+   and paste the secret.
+3. **Bot token.** On the **Bot** page, click **Reset Token**, copy it, then run:
+   ```powershell
+   npx wrangler secret put DISCORD_BOT_TOKEN
+   ```
+   and paste it. This one stays stored in Cloudflare (encrypted, and only the bot can read it). If you reset the token later, run this command again with the new one, or guesses made on the board won't show up in the channel.
+4. **Activities.** In the left menu click **Activities → URL Mappings**. Set the **Root Mapping** (prefix `/`) target to your bot's address **without** `https://`, like `wordle-discord-bot.your-name.workers.dev`. Save. Then go to **Activities → Settings**, turn on **Enable Activities**, and save.
+5. **Update and deploy.** Run:
+   ```powershell
+   git pull
+   npm install
+   npm run deploy
+   ```
+6. **Commands.** Register the commands again (Step 7's command, with `DISCORD_GUILD_ID`) so `/wordy open` shows up. You can use the same bot token you just stored:
+   ```powershell
+   $env:DISCORD_TOKEN="your-bot-token"; $env:DISCORD_GUILD_ID="your-server-id"; npm run register
+   ```
+7. **Testers.** To let a friend open the board, add them under **App Testers** in the Developer Portal (they accept the invite in Discord). Your server needs fewer than 25 members.
+
+Now press **Open board** under a game, or type `/wordy open`. The first time, Discord asks you to authorize Wordy. Click **Authorize**.
+
 ---
 
 ## Updating the bot
@@ -207,11 +253,12 @@ To get the latest version, run these in the `wordle-discord-bot` folder, in this
 
 ```sh
 git pull
+npm install
 npm run db:migrate
 npm run deploy
 ```
 
-`npm run db:migrate` applies any database changes the new version needs, and does nothing if there aren't any. Run it **before** deploying, because the new code may expect the new database layout. Type `y` if it asks to confirm.
+`npm install` picks up any new packages (only needed when an update adds some, but it's harmless). `npm run deploy` also rebuilds the pop-up board. `npm run db:migrate` applies any database changes the new version needs, and does nothing if there aren't any. Run it **before** deploying, because the new code may expect the new database layout. Type `y` if it asks to confirm.
 
 The folder, the Cloudflare Worker and the database still use the bot's old name (`wordle-discord-bot` and `wordle`). That's on purpose: renaming them would change the bot's web address and lose its data.
 
@@ -253,13 +300,29 @@ The bot isn't in that server yet. Open the Install Link, authorize it for the se
 **`Discord said no (401)` when registering commands.**
 The bot token is wrong, or you reset it after copying it. Reset it again in the **Bot** page and use the new one.
 
+**The board says "Open Wordy's board from Discord".**
+You opened the bot's address in a normal browser. The board only works inside Discord.
+
+**The board shows "Discord sign-in failed" or "isn't set up yet".**
+Check Step 9's client secret and the `https://127.0.0.1` redirect.
+
+**Guesses on the board don't show up in the channel.**
+The bot token secret is missing or was reset (Step 9.3), or the bot lacks Send Messages / Attach Files in that channel (Step 9.1). `npx wrangler tail` shows which.
+
+**"Open board" does nothing or shows an error.**
+Activities aren't turned on, the URL mapping is wrong (Step 9.4), or the person isn't on the app's team or an App Tester.
+
+**`/wordy open` is missing.**
+Run `git pull`, `npm run deploy`, then register the commands again with `DISCORD_GUILD_ID` set (Step 9.5 and 9.6), and fully restart Discord.
+
 ## How it works
 
 Discord sends each slash command to your Worker's web address as an HTTP request. The Worker checks Discord's signature on every request, so nobody else can fake commands. Then it reads and updates the game in D1 and replies. Nothing runs between commands, which is why it fits in Cloudflare's free plan.
 
 ```
 src/
-  index.ts      Receives requests from Discord and checks signatures
+  index.ts      Receives requests from Discord and the pop-up board, and checks signatures
+  activity.ts   The pop-up board's server side: sign-in, what the board shows, guesses
   handlers.ts   What each command and button does
   game.ts       Scoring, the daily word, text boards, vs ranking
   image.ts      Draws the board, keyboard, and stats chart as pictures
@@ -273,6 +336,9 @@ src/
 scripts/
   register-commands.mjs   Registers the slash commands with Discord
   make-glyphs.py          Redraws the letter shapes in glyphs.ts (only if you want a different font)
+activity/
+  main.ts       The pop-up board itself (built into public/app.js)
+public/         The pop-up board's page
 migrations/     Database tables, plus one numbered file per later change (npm run db:migrate)
 ```
 
@@ -284,6 +350,8 @@ npm run typecheck   # check types
 ```
 
 To run the bot on your own computer, create a file called `.dev.vars` containing `DISCORD_PUBLIC_KEY=your-public-key`, then run `npm run db:migrate:local` once and `npm run dev`. Discord can't reach your computer directly, so you'd need a tunnel such as `npx cloudflared tunnel --url http://localhost:8787` and point the Interactions Endpoint URL at it while you test. Most of the time it's simpler to just deploy.
+
+To try the pop-up board in a normal browser, add `DEV_LOGIN=1` to `.dev.vars` (never set it on Cloudflare), run `npm run dev`, and open `http://localhost:8787/?user=alice`.
 
 ## Credits
 
