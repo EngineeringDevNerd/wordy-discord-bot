@@ -62,6 +62,7 @@ Press **Open board** under a game the bot posts, or type `/wordy open`. A board 
 - Guesses work exactly like `/guess`, and post in the channel the same way: collab guesses post the board for everyone, solo and vs guesses stay private, and finishing posts the usual result (squares only for the daily word).
 - Your solo and vs boards are only ever shown to you. In vs you see the other players' colored squares, never their letters.
 - It updates by itself every couple of seconds, so you see teammates' collab guesses and how your vs opponents are doing. A soft chime plays when a teammate or opponent guesses (your own guesses are quiet). The 🔊 button in the top corner mutes it, and the board remembers that on your device.
+- Letters you've already found in the right spot show in faded green in the row you're typing, as a reminder. They're only hints: you still type every letter, and you can type over them. In Multi each board shows its own. The **💡 Hints** button turns them off (also remembered on your device).
 - You can switch between the board and slash commands whenever you like.
 
 Discord only lets people open a home-made Activity (one that hasn't been through Discord's app review) if they're on the app's team or added as an **App Tester**, and only in servers with fewer than 25 members. Everyone else can keep playing with the slash commands. See [Step 9](#step-9-turn-on-the-pop-up-board).

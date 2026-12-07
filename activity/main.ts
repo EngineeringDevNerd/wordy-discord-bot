@@ -237,9 +237,17 @@ function boardHtml(g: GameView, b: BoardView, animateRow: number | null, shake: 
         .join("");
       if (r.by && g.mode === "collab" && !g.multi) by = `<span class="by">${esc(nameOf(r.by))}</span>`;
     } else if (i === b.rows.length && !b.solved && g.canGuess) {
+      // Letters already found in the right spot show faintly as a reminder. Type over them as usual.
+      const greens = showHints ? knownGreens(b, g.length) : [];
       cells = input
         .split("")
-        .map((ch) => `<div class="t${ch.trim() ? " f" : ""}">${esc(ch.trim())}</div>`)
+        .map((ch, c) =>
+          ch.trim()
+            ? `<div class="t f">${esc(ch)}</div>`
+            : greens[c]
+              ? `<div class="t hint">${esc(greens[c]!)}</div>`
+              : `<div class="t"></div>`,
+        )
         .join("");
       if (shake) cls += " shake";
     } else {
@@ -248,6 +256,13 @@ function boardHtml(g: GameView, b: BoardView, animateRow: number | null, shake: 
     rows.push(`<div class="${cls}">${cells}${by}</div>`);
   }
   return `<div class="board${b.solved && g.multi ? " solved" : ""}">${rows.join("")}</div>`;
+}
+
+/** For each spot, the letter already found there (green), if any. */
+function knownGreens(b: BoardView, length: number): (string | null)[] {
+  const out: (string | null)[] = Array(length).fill(null);
+  for (const r of b.rows) r.marks.forEach((m, c) => m === "correct" && (out[c] = r.word[c]));
+  return out;
 }
 
 const RANK: Record<Mark, number> = { absent: 0, present: 1, correct: 2 };
@@ -357,6 +372,7 @@ function render(): void {
   const tabs = games
     .map((x) => `<button class="tab${x.id === view ? " on" : ""}" data-view="${x.id}">${esc(tabLabel(x))}</button>`)
     .concat(`<button class="tab${view === "start" ? " on" : ""}" data-view="start">+ New</button>`)
+    .concat(`<button class="tab hints${showHints ? " on" : ""}" data-hints="1" title="Show letters you've found in the row you're typing">💡 Hints</button>`)
     .concat(`<button class="tab sound" data-sound="1" title="${muted ? "Sound off" : "Sound on"}">${muted ? "🔇" : "🔊"}</button>`)
     .join("");
 
@@ -507,10 +523,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("click", (e) => {
-  const el = (e.target as HTMLElement).closest("[data-key],[data-view],[data-go],[data-toggle],[data-mode],[data-start],[data-lobby],[data-giveup],[data-sound]") as HTMLElement | null;
+  const el = (e.target as HTMLElement).closest("[data-key],[data-view],[data-go],[data-toggle],[data-mode],[data-start],[data-lobby],[data-giveup],[data-sound],[data-hints]") as HTMLElement | null;
   if (!el) return;
   const d = el.dataset;
   if (d.sound) toggleMute();
+  else if (d.hints) toggleHints();
   else if (d.key) press(d.key);
   else if (d.view || d.go) {
     view = (d.view ?? d.go)!;
@@ -541,8 +558,10 @@ document.addEventListener("click", (e) => {
 // player in vs. Your own guesses stay quiet. Made in the browser, no audio files.
 
 let muted = false;
+let showHints = true;
 try {
   muted = localStorage.getItem("wordy-muted") === "1";
+  showHints = localStorage.getItem("wordy-hints") !== "0";
 } catch {
   // Storage can be blocked; then the choice lasts until the board closes.
 }
@@ -577,6 +596,16 @@ function chime(): void {
     osc.start(start);
     osc.stop(start + 0.4);
   });
+}
+
+function toggleHints(): void {
+  showHints = !showHints;
+  try {
+    localStorage.setItem("wordy-hints", showHints ? "1" : "0");
+  } catch {
+    // Storage can be blocked; then the choice lasts until the board closes.
+  }
+  render();
 }
 
 function toggleMute(): void {
