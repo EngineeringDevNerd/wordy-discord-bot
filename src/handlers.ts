@@ -7,7 +7,7 @@ import {
 } from "./game";
 import { STALE_MS, Store, TEAM, answersOf, variantOf, type Board, type CollabGameResult, type CollabType, type Game, type Mode } from "./db";
 import {
-  button, canModerate, followUp, getChannelId, getUser, readOptions, reply, row, updateMessage,
+  ResponseType, button, canModerate, followUp, getChannelId, getUser, readOptions, reply, row, updateMessage,
   type FileUpload, type Interaction, type Reply,
 } from "./discord";
 import { boardPicture, multiPicture, statsPicture } from "./image";
@@ -29,7 +29,20 @@ export interface Ctx {
    */
   later: (task: () => Promise<unknown>) => void;
   now: number;
+  /**
+   * Post a public message in the channel. Slash commands post a follow-up to
+   * the interaction; the pop-up board has no interaction, so it passes one
+   * that posts as the bot.
+   */
+  publish?: (content: string, files?: FileUpload[]) => Promise<void>;
 }
+
+/** Post a public follow-up message, whether the action came from a slash command or the board app. */
+const announce = (ctx: Ctx, content: string, files?: FileUpload[]) =>
+  ctx.publish ? ctx.publish(content, files) : followUp(ctx.interaction, content, { files });
+
+/** The "Open board" button that pops up the typing board (a Discord Activity). */
+export const openBoardRow = () => row(button("open", "Open board", 2));
 
 const MODE_NAME: Record<Mode, string> = { solo: "Solo", collab: "Collaborative", vs: "Vs" };
 
@@ -97,7 +110,7 @@ export async function handleCommand(ctx: Ctx): Promise<Reply> {
   const data = ctx.interaction.data ?? {};
   const { sub, values } = readOptions(data.options);
 
-  if (data.name === "guess") return guess(ctx, values.word ?? "");
+  if (data.name === "guess") return guess(ctx, values.word ?? "", values.game);
   if (data.name === "stats") {
     if (values.collab === "true") return showCollabStats(ctx, values.player, values.mode ? readVariant(values.mode) : null);
     return showStats(ctx, values.player, readVariant(values.mode));
@@ -127,6 +140,8 @@ export async function handleCommand(ctx: Ctx): Promise<Reply> {
       return startShared(ctx, "vs", setup);
     case "board":
       return showBoard(ctx);
+    case "open":
+      return { type: ResponseType.LAUNCH_ACTIVITY };
     case "end":
       return endGame(ctx);
     case "help":
@@ -137,6 +152,7 @@ export async function handleCommand(ctx: Ctx): Promise<Reply> {
 
 export async function handleComponent(ctx: Ctx): Promise<Reply> {
   const [action, gameId] = (ctx.interaction.data?.custom_id ?? "").split(":");
+  if (action === "open") return { type: ResponseType.LAUNCH_ACTIVITY };
   if (action === "vs_join") return vsJoin(ctx, gameId);
   if (action === "vs_start") return vsStart(ctx, gameId);
   return reply("That button doesn't do anything any more.", { ephemeral: true });
@@ -235,11 +251,11 @@ async function startSolo(ctx: Ctx, setup: Setup): Promise<Reply> {
   return reply(
     lines(
       `**Solo game started** (${wordLabel(game)}). Only you can see this board.\n` +
-        `Guess with \`/guess\`. ${triesText(game)}` +
+        `Guess with \`/guess\` or press **Open board** to type right into the tiles. ${triesText(game)}` +
         (game.hard ? `\n${hardNote(game)}` : ""),
       board.text,
     ),
-    { ephemeral: true, files: board.files },
+    { ephemeral: true, files: board.files, components: [openBoardRow()] },
   );
 }
 
@@ -276,11 +292,11 @@ async function startShared(ctx: Ctx, mode: "collab" | "vs", setup: Setup): Promi
     return reply(
       lines(
         `**Collaborative game started** by <@${user.id}> (${wordLabel(game)}).\n` +
-          `${shares} Use \`/guess\` to play.` +
+          `${shares} Use \`/guess\` or **Open board** to play.` +
           (game.hard ? `\n${hardNote(game)}` : ""),
         board.text,
       ),
-      { files: board.files },
+      { files: board.files, components: [openBoardRow()] },
     );
   }
 
@@ -305,7 +321,7 @@ function lobbyText(game: Game, players: string[]): string {
 }
 
 function lobbyButtons(gameId: string) {
-  return [row(button(`vs_join:${gameId}`, "Join", 3), button(`vs_start:${gameId}`, "Start", 1))];
+  return [row(button(`vs_join:${gameId}`, "Join", 3), button(`vs_start:${gameId}`, "Start", 1), button("open", "Open board", 2))];
 }
 
 async function vsJoin(ctx: Ctx, gameId: string): Promise<Reply> {
@@ -335,8 +351,9 @@ async function vsStart(ctx: Ctx, gameId: string): Promise<Reply> {
   return updateMessage(
     `**Vs game is on!** (${wordLabel(game)})\n` +
       `**Players:** ${players.map((p) => `<@${p}>`).join(", ")}\n\n` +
-      `The clock is running. Use \`/guess\` to play. Your guesses are private. ${triesText(game)} ` +
+      `The clock is running. Use \`/guess\` or **Open board** to play. Your guesses are private. ${triesText(game)} ` +
       (game.multi ? "Most words found wins, then fewest guesses, then fastest." : "Fewest guesses wins, and ties go to the fastest solve."),
+    [openBoardRow()],
   );
 }
 
@@ -351,9 +368,10 @@ interface Target {
  * Work out which board a /guess is for. Order: your vs game in this channel,
  * then your solo game here, then the channel's collaborative game.
  */
-async function findTarget(ctx: Ctx): Promise<Target | string> {
+async function findTarget(ctx: Ctx, gameId?: string): Promise<Target | string> {
   const user = getUser(ctx.interaction);
   const channelId = getChannelId(ctx.interaction);
+  if (gameId) return pickedTarget(ctx, gameId, user.id, channelId);
   const shared = await ctx.store.getSharedGame(channelId);
 
   if (shared?.mode === "vs") {
@@ -384,9 +402,25 @@ async function findTarget(ctx: Ctx): Promise<Target | string> {
   return "There's no game for you here. Start one with `/wordy solo`, `/wordy collab`, or `/wordy vs`.";
 }
 
-async function guess(ctx: Ctx, raw: string): Promise<Reply> {
+/**
+ * The board app says exactly which game a guess is for (the one on screen),
+ * so it doesn't depend on /guess's routing order. Same checks, though: it has
+ * to be a game in this channel that you're playing.
+ */
+async function pickedTarget(ctx: Ctx, gameId: string, userId: string, channelId: string): Promise<Target | string> {
+  const game = await ctx.store.getGame(gameId);
+  if (!game || game.channel_id !== channelId || game.status === "finished") return "That game is over.";
+  if (game.mode === "solo" && game.host_id !== userId) return "That's someone else's game.";
+  if (game.status === "lobby") return "The vs game hasn't started yet. The host needs to press **Start**.";
+  const board = await ctx.store.getBoard(game.id, game.mode === "collab" ? TEAM : userId);
+  if (!board) return "You're not in that game.";
+  if (board.status !== "playing") return "You've finished this game. Hang tight until everyone else is done.";
+  return { game, board };
+}
+
+async function guess(ctx: Ctx, raw: string, gameId?: string): Promise<Reply> {
   const user = getUser(ctx.interaction);
-  const target = await findTarget(ctx);
+  const target = await findTarget(ctx, gameId);
   if (typeof target === "string") return reply(target, { ephemeral: true });
   const { game, board } = target;
 
@@ -438,7 +472,7 @@ const winText = (game: Game, n: number) => (game.multi ? `🎉 You found all ${M
 async function afterSoloGuess(ctx: Ctx, game: Game, guesses: Guess[], status: Board["status"]): Promise<Reply> {
   const user = getUser(ctx.interaction);
   const board = drawBoard(game, guesses);
-  if (status === "playing") return reply(lines(`${foundNote(game, guesses)} ${left(game, guesses)}`.trim(), board.text), { ephemeral: true, files: board.files });
+  if (status === "playing") return reply(lines(`${foundNote(game, guesses)} ${left(game, guesses)}`.trim(), board.text), { ephemeral: true, files: board.files, components: [openBoardRow()] });
 
   await ctx.store.finishGame(game.id, ctx.now);
   const headline = `<@${user.id}> played the ${wordLabel(game)}: **${scoreText(game, guesses, status)}**`;
@@ -446,10 +480,10 @@ async function afterSoloGuess(ctx: Ctx, game: Game, guesses: Guess[], status: Bo
     // A random word is nobody else's puzzle, so show the actual guesses and the answer.
     const played = drawBoard(game, guesses, { playedRowsOnly: true });
     const answer = status === "lost" ? answerText(game) : "";
-    ctx.later(() => followUp(ctx.interaction, lines(`${headline}\n${answer}`.trim(), played.text), { files: played.files }));
+    ctx.later(() => announce(ctx, lines(`${headline}\n${answer}`.trim(), played.text), played.files));
   } else {
     // The daily word stays squares-only so nobody gets spoiled.
-    ctx.later(() => followUp(ctx.interaction, `${headline}\n${shareGrid(game, guesses)}`));
+    ctx.later(() => announce(ctx, `${headline}\n${shareGrid(game, guesses)}`));
   }
   const result = status === "won" ? winText(game, guesses.length) : `Out of guesses. ${answerText(game)}`;
   return reply(lines(result, board.text), { ephemeral: true, files: board.files });
@@ -458,7 +492,9 @@ async function afterSoloGuess(ctx: Ctx, game: Game, guesses: Guess[], status: Bo
 async function afterCollabGuess(ctx: Ctx, game: Game, guesses: Guess[], status: Board["status"]): Promise<Reply> {
   const user = getUser(ctx.interaction);
   const board = drawBoard(game, guesses, { showBy: true });
-  if (status === "playing") return reply(`${`${foundNote(game, guesses)} ${left(game, guesses)}`.trim()}\n${board.text}`.trim(), { files: board.files });
+  if (status === "playing") {
+    return reply(`${`${foundNote(game, guesses)} ${left(game, guesses)}`.trim()}\n${board.text}`.trim(), { files: board.files, components: [openBoardRow()] });
+  }
 
   await ctx.store.finishGame(game.id, ctx.now);
   const result =
@@ -471,7 +507,7 @@ async function afterCollabGuess(ctx: Ctx, game: Game, guesses: Guess[], status: 
 async function afterVsGuess(ctx: Ctx, game: Game, guesses: Guess[], status: Board["status"]): Promise<Reply> {
   const user = getUser(ctx.interaction);
   const board = drawBoard(game, guesses);
-  if (status === "playing") return reply(lines(`${foundNote(game, guesses)} ${left(game, guesses)}`.trim(), board.text), { ephemeral: true, files: board.files });
+  if (status === "playing") return reply(lines(`${foundNote(game, guesses)} ${left(game, guesses)}`.trim(), board.text), { ephemeral: true, files: board.files, components: [openBoardRow()] });
 
   const elapsed = formatDuration(ctx.now - (game.started_at ?? game.created_at));
   const note =
@@ -485,10 +521,10 @@ async function afterVsGuess(ctx: Ctx, game: Game, guesses: Guess[], status: Boar
   const allDone = boards.every((b) => b.status !== "playing");
   // finishGame only succeeds once, so results are announced once even if two
   // players finish at the same moment.
-  const announce = allDone && (await ctx.store.finishGame(game.id, ctx.now));
+  const allFinished = allDone && (await ctx.store.finishGame(game.id, ctx.now));
   ctx.later(async () => {
-    await followUp(ctx.interaction, note);
-    if (announce) await followUp(ctx.interaction, vsResults(game, boards));
+    await announce(ctx, note);
+    if (allFinished) await announce(ctx, vsResults(game, boards));
   });
 
   const result = status === "won" ? `${winText(game, guesses.length).slice(0, -1)} (${elapsed})!` : `Out of guesses. ${answerText(game)}`;
@@ -540,6 +576,7 @@ async function showBoard(ctx: Ctx): Promise<Reply> {
   return reply(`**${MODE_NAME[game.mode]} game** (${wordLabel(game)}). ${left(game, board.guesses)}\n${drawn.text}`.trim(), {
     ephemeral: true,
     files: drawn.files,
+    components: [openBoardRow()],
   });
 }
 
@@ -720,6 +757,7 @@ Guess the hidden 5-letter word in ${MAX_GUESSES} tries (${MAX_GUESSES - 1} in ha
 \`/wordy vs\`: open a lobby. Everyone plays the same word privately. Fewest guesses wins, fastest time breaks ties
 \`/guess word\`: make a guess
 \`/wordy board\`: see your current board
+\`/wordy open\`: pop up a board you can type guesses straight into
 \`/wordy end\`: give up your solo game, or (host or moderator) end the channel's game
 \`/stats\`: your daily-word stats (add \`player:\` to see someone else's)
 \`/leaderboard\`: this server's top players by win %, streak, or average guesses

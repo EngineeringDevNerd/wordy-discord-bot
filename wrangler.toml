@@ -8,6 +8,8 @@ compatibility_date = "2026-11-01"
 # America/New_York or Europe/London.
 [vars]
 DAILY_TIME_ZONE = "America/Chicago"
+# Your Discord Application ID (General Information page). The pop-up board signs players in with it.
+DISCORD_APPLICATION_ID = "1576462243707617361"
 
 [[d1_databases]]
 binding = "DB"
@@ -21,3 +23,11 @@ database_id = "fe344faf-4884-452b-9c76-c4914205e00f"
 # (Workers & Pages → wordle-discord-bot → Logs). Free plan includes this.
 [observability]
 enabled = true
+
+# The pop-up typing board (a Discord Activity): the web page in public/.
+# npm run deploy builds public/app.js first. The Worker answers every request
+# itself (Discord's commands, the board's /api/), and hands the rest to these files.
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = true
