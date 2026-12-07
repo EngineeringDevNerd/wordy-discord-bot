@@ -161,7 +161,7 @@ Type `y` if it asks to confirm.
 npm run deploy
 ```
 
-When it finishes it prints your bot's web address, something like `https://wordle-discord-bot.your-name.workers.dev`. Copy it into your notes.
+When it finishes it prints your bot's web address, something like `https://wordy-discord-bot.your-name.workers.dev`. Copy it into your notes.
 
 Now give the bot its Discord public key (from Step 2):
 
@@ -230,7 +230,7 @@ This is a few one-time settings in the Discord Developer Portal (https://discord
    npx wrangler secret put DISCORD_BOT_TOKEN
    ```
    and paste it. This one stays stored in Cloudflare (encrypted, and only the bot can read it). If you reset the token later, run this command again with the new one, or guesses made on the board won't show up in the channel.
-4. **Activities.** In the left menu click **Activities → URL Mappings**. Set the **Root Mapping** (prefix `/`) target to your bot's address **without** `https://`, like `wordle-discord-bot.your-name.workers.dev`. Save. Then go to **Activities → Settings**, turn on **Enable Activities**, and save.
+4. **Activities.** In the left menu click **Activities → URL Mappings**. Set the **Root Mapping** (prefix `/`) target to your bot's address **without** `https://`, like `wordy-discord-bot.your-name.workers.dev`. Save. Then go to **Activities → Settings**, turn on **Enable Activities**, and save.
 5. **Update and deploy.** Run:
    ```powershell
    git pull
@@ -260,7 +260,7 @@ npm run deploy
 
 `npm install` picks up any new packages (only needed when an update adds some, but it's harmless). `npm run deploy` also rebuilds the pop-up board. `npm run db:migrate` applies any database changes the new version needs, and does nothing if there aren't any. Run it **before** deploying, because the new code may expect the new database layout. Type `y` if it asks to confirm.
 
-The folder, the Cloudflare Worker and the database still use the bot's old name (`wordle-discord-bot` and `wordle`). That's on purpose: renaming them would change the bot's web address and lose its data.
+The Cloudflare Worker is called `wordy-discord-bot`. The folder and the database still use the bot's old name (`wordle-discord-bot` and `wordle`). That's on purpose: renaming the database would lose its data. The `name` in `wrangler.toml` must match the Worker's name in Cloudflare, or `npm run deploy` creates a second Worker instead of updating yours.
 
 If the update changed the commands in `scripts/register-commands.mjs`, run the register command from Step 7 again too. The pull request will say when that's needed.
 
