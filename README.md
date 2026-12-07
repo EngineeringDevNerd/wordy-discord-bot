@@ -58,7 +58,7 @@ A few rules worth knowing:
 Press **Open board** under a game the bot posts, or type `/wordy open`. A board opens inside Discord, on desktop, mobile, or in the browser.
 
 - Type on your keyboard and press **Enter**, or tap the on-screen keyboard (it's colored green, yellow and gray as you go; in Multi each key shows one corner per board). Words that aren't allowed shake and tell you why.
-- It shows your games in that channel, one tab each: your solo game, the channel's collab game, and your vs game. **+ New** starts a solo game (daily or random, with Long, Multi and Hard toggles). Collab and vs games still start in the chat with `/wordy collab` and `/wordy vs`, since they need the Join/Start lobby.
+- It shows your games in that channel, one tab each: your solo game, the channel's collab game, and your vs game. **+ New** starts a solo, collab or vs game (daily or random, with Long, Multi and Hard toggles; collab is always random). A vs game opens a lobby in the chat as usual, and you can press **Join** and **Start** on the board or on the chat message.
 - Guesses work exactly like `/guess`, and post in the channel the same way: collab guesses post the board for everyone, solo and vs guesses stay private, and finishing posts the usual result (squares only for the daily word).
 - Your solo and vs boards are only ever shown to you. In vs you see the other players' colored squares, never their letters.
 - It updates by itself every couple of seconds, so you see teammates' collab guesses and how your vs opponents are doing.

@@ -120,6 +120,7 @@ let busy = false;
 let shakeNext = false;
 let giveUpArmed = false;
 const startOpts = { long: false, multi: false, hard: false };
+let startMode: "solo" | "collab" | "vs" = "solo";
 
 const $ = (sel: string) => document.querySelector(sel) as HTMLElement;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -301,27 +302,49 @@ function resultHtml(g: GameView): string {
   else if (g.result === "lost") text = g.multi ? `Out of guesses · ${g.boards.filter((b) => b.solved).length}/4 words` : "Out of guesses";
   else text = "Game over";
   const answers = g.answers ? `<div class="answers">${g.answers.length > 1 ? "The words were" : "The word was"} <b>${g.answers.map((a) => esc(a.toUpperCase())).join(", ")}</b></div>` : "";
-  return `<div class="card" style="align-items:center"><div class="result">${text}</div>${answers}<div class="btns" style="width:100%"><button class="b primary" data-go="start">New solo game</button></div></div>`;
+  return `<div class="card" style="align-items:center"><div class="result">${text}</div>${answers}<div class="btns" style="width:100%"><button class="b primary" data-go="start">New game</button></div></div>`;
 }
 
 function lobbyHtml(g: GameView): string {
   const players = g.players.map((p) => esc(nameOf(p))).join(", ");
-  const you = g.joined
-    ? g.hostId === state?.me.id
-      ? "You're the host. Press <b>Start</b> on the lobby message in the chat when everyone's in."
-      : "You're in. Waiting for the host to press <b>Start</b> in the chat."
-    : "Press <b>Join</b> on the lobby message in the chat to play.";
-  return `<div class="card"><h2>Vs lobby</h2><p>Players (${g.players.length}): ${players}</p><p>${you}</p><p>This board updates by itself once the game starts.</p></div>`;
+  const host = g.hostId === state?.me.id;
+  let you: string;
+  let btns = "";
+  if (!g.joined) {
+    you = "Join to play. Everyone plays the same word on their own private board.";
+    btns = `<button class="b primary" data-lobby="join">Join</button>`;
+  } else if (host) {
+    you = g.players.length < 2 ? "Waiting for at least one more player to join." : "Start when everyone's in. Nobody can join after that.";
+    btns = `<button class="b primary" data-lobby="start"${g.players.length < 2 ? " disabled" : ""}>Start</button>`;
+  } else {
+    you = "You're in. Waiting for the host to start.";
+  }
+  return `<div class="card"><h2>Vs lobby</h2><p>Players (${g.players.length}): ${players}</p><p>${you}</p>${btns ? `<div class="btns">${btns}</div>` : ""}<p style="font-size:13px">The Join and Start buttons in the chat work too.</p></div>`;
 }
+
+const START_INFO = {
+  solo: "Only you can see your board. Finishing posts your result in the channel (squares only for the daily word).",
+  collab: "Everyone in the channel shares one board, and every guess is posted in the chat. Always a random word.",
+  vs: "Opens a lobby in the chat. Everyone plays the same word on their own private board. Fewest guesses wins, fastest breaks ties.",
+} as const;
 
 function startHtml(): string {
   const tg = (k: keyof typeof startOpts, label: string) => `<button class="tg${startOpts[k] ? " on" : ""}" data-toggle="${k}">${label}</button>`;
+  const mode = (m: typeof startMode, label: string) => `<button class="tab${startMode === m ? " on" : ""}" data-mode="${m}">${label}</button>`;
+  const go =
+    startMode === "collab"
+      ? `<button class="b primary" data-start="random">Start collab game</button>`
+      : `<button class="b primary" data-start="daily">Daily word</button><button class="b" data-start="random">Random word</button>`;
+  const busyShared = state?.games.some((g) => g.mode !== "solo" && g.status !== "finished");
+  const note =
+    startMode !== "solo" && busyShared
+      ? `<p style="font-size:13px">There's already a collab or vs game in this channel. Finish it first, or the host can end it with <b>/wordy end</b>.</p>`
+      : "";
   return `<div class="card">
-    <h2>Start a solo game</h2>
-    <p>Only you can see your board. Finishing posts your result in the channel (squares only for the daily word).</p>
+    <div class="toggles">${mode("solo", "Solo")}${mode("collab", "Collab")}${mode("vs", "Vs")}</div>
+    <p>${START_INFO[startMode]}</p>
     <div class="toggles">${tg("long", "Long (6 letters)")}${tg("multi", "Multi (4 words)")}${tg("hard", "Hard")}</div>
-    <div class="btns"><button class="b primary" data-solo="daily">Daily word</button><button class="b" data-solo="random">Random word</button></div>
-    <p style="font-size:13px">Collab and vs games start in the chat with <b>/wordy collab</b> or <b>/wordy vs</b>. They show up here once they're going.</p>
+    <div class="btns">${go}</div>${note}
   </div>`;
 }
 
@@ -411,16 +434,31 @@ async function submit(g: GameView): Promise<void> {
   }
 }
 
-async function startSolo(source: "daily" | "random"): Promise<void> {
+async function startGame(source: "daily" | "random"): Promise<void> {
   if (busy || !state) return;
   busy = true;
   const before = new Set(state.games.map((g) => g.id));
   try {
-    const res = await api<ActionResult>("/action", { action: "solo", source, ...startOpts, guild: guildId, channel: channelId });
+    const res = await api<ActionResult>("/action", { action: startMode, source, ...startOpts, guild: guildId, channel: channelId });
     state = res.state;
-    const fresh = state.games.find((g) => g.mode === "solo" && !before.has(g.id));
+    const fresh = state.games.find((g) => g.mode === startMode && !before.has(g.id));
     if (fresh) view = fresh.id;
     else toast(res.message.split("\n")[0]);
+  } catch (err) {
+    toast((err as Error).message);
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+async function lobbyAction(g: GameView, action: "join" | "start"): Promise<void> {
+  if (busy) return;
+  busy = true;
+  try {
+    const res = await api<ActionResult>("/action", { action, game: g.id, guild: guildId, channel: channelId });
+    state = res.state;
+    toast(res.message);
   } catch (err) {
     toast((err as Error).message);
   } finally {
@@ -464,7 +502,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("click", (e) => {
-  const el = (e.target as HTMLElement).closest("[data-key],[data-view],[data-go],[data-toggle],[data-solo],[data-giveup]") as HTMLElement | null;
+  const el = (e.target as HTMLElement).closest("[data-key],[data-view],[data-go],[data-toggle],[data-mode],[data-start],[data-lobby],[data-giveup]") as HTMLElement | null;
   if (!el) return;
   const d = el.dataset;
   if (d.key) press(d.key);
@@ -476,7 +514,14 @@ document.addEventListener("click", (e) => {
     const k = d.toggle as keyof typeof startOpts;
     startOpts[k] = !startOpts[k];
     render();
-  } else if (d.solo) void startSolo(d.solo as "daily" | "random");
+  } else if (d.mode) {
+    startMode = d.mode as typeof startMode;
+    render();
+  } else if (d.start) void startGame(d.start as "daily" | "random");
+  else if (d.lobby) {
+    const g = current();
+    if (g) void lobbyAction(g, d.lobby as "join" | "start");
+  }
   else if (d.giveup) {
     const g = current();
     if (g) void giveUp(g);

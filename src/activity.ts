@@ -13,8 +13,8 @@
 
 import { boardGuesses, isSolved, scoreGuess, wordLength, type Mark } from "./game";
 import { Store, TEAM, answersOf, variantOf, type Board, type Game } from "./db";
-import { EPHEMERAL, postToChannel, type FileUpload, type Interaction } from "./discord";
-import { handleCommand, openBoardRow, type Ctx } from "./handlers";
+import { EPHEMERAL, ResponseType, editChannelMessage, postToChannel, type FileUpload, type Interaction } from "./discord";
+import { handleCommand, handleComponent, openBoardRow, type Ctx } from "./handlers";
 
 export interface ActivityEnv {
   DB: D1Database;
@@ -224,12 +224,21 @@ export async function lookUpNames(botToken: string | undefined, ids: string[], n
 
 // ---------- Actions ----------
 
+interface StartOptions {
+  long?: boolean;
+  multi?: boolean;
+  hard?: boolean;
+}
+
 export type Action =
   | { action: "guess"; game: string; word: string }
-  | { action: "solo"; source: "daily" | "random"; long?: boolean; multi?: boolean; hard?: boolean }
+  | ({ action: "solo" | "vs"; source: "daily" | "random" } & StartOptions)
+  | ({ action: "collab" } & StartOptions)
+  | { action: "join" | "start"; game: string }
   | { action: "giveup"; game: string };
 
-type Command = { name: string; sub?: string; values: Record<string, string | boolean> };
+/** A slash command, or (with `button`) a button press. */
+type Command = { name: string; sub?: string; values: Record<string, string | boolean>; button?: string };
 
 /** The slash command an action stands for. */
 export function commandFor(a: Action): Command | null {
@@ -237,11 +246,18 @@ export function commandFor(a: Action): Command | null {
     case "guess":
       return { name: "guess", values: { word: String(a.word ?? ""), game: String(a.game ?? "") } };
     case "solo":
+    case "vs":
       return {
         name: "wordy",
-        sub: "solo",
+        sub: a.action,
         values: { word: a.source === "random" ? "random" : "daily", long: !!a.long, multi: !!a.multi, hard: !!a.hard },
       };
+    case "collab":
+      return { name: "wordy", sub: "collab", values: { long: !!a.long, multi: !!a.multi, hard: !!a.hard } };
+    case "join":
+      return { name: "", values: {}, button: `vs_join:${String(a.game ?? "")}` };
+    case "start":
+      return { name: "", values: {}, button: `vs_start:${String(a.game ?? "")}` };
     case "giveup":
       return { name: "wordy", sub: "end", values: {} };
     default:
@@ -255,12 +271,12 @@ export function fakeInteraction(user: SessionUser, guildId: string, channelId: s
   return {
     id: "activity",
     application_id: appId,
-    type: 2,
+    type: cmd.button ? 3 : 2,
     token: "",
     guild_id: guildId,
     channel_id: channelId,
     member: { user: { id: user.id, username: user.name, global_name: user.name } },
-    data: { name: cmd.name, options: cmd.sub ? [{ name: cmd.sub, type: 1, options: opts }] : opts },
+    data: cmd.button ? { custom_id: cmd.button } : { name: cmd.name, options: cmd.sub ? [{ name: cmd.sub, type: 1, options: opts }] : opts },
   };
 }
 
@@ -271,7 +287,16 @@ export interface ActionResult {
   posted: boolean;
 }
 
-export type Poster = (content: string, components: unknown[] | undefined, files: FileUpload[] | undefined) => Promise<void>;
+/** Post in the channel. `posted` gets the new message's id once it's out. */
+export type Poster = (
+  content: string,
+  components: unknown[] | undefined,
+  files: FileUpload[] | undefined,
+  posted?: (messageId: string) => Promise<void>,
+) => Promise<void>;
+
+/** Edit one of the bot's messages in the channel. */
+export type Editor = (messageId: string, content: string, components: unknown[] | undefined) => Promise<void>;
 
 /**
  * Run an action from the board app as if it were a slash command. A public
@@ -287,6 +312,7 @@ export async function runAction(
   appId: string,
   action: Action,
   post: Poster,
+  edit: Editor = async () => {},
 ): Promise<ActionResult> {
   const cmd = commandFor(action);
   if (!cmd) return { message: "Unknown action.", posted: false };
@@ -300,10 +326,36 @@ export async function runAction(
   }
 
   const interaction = fakeInteraction(user, guildId, channelId, appId, cmd);
-  const res = await handleCommand({ ...ctx, interaction, publish: (content, files) => post(content, [openBoardRow()], files) });
+  const fullCtx: Ctx = { ...ctx, interaction, publish: (content, files) => post(content, [openBoardRow()], files) };
+  const res = cmd.button ? await handleComponent(fullCtx) : await handleCommand(fullCtx);
   const data = res.data ?? {};
   if (((data.flags ?? 0) & EPHEMERAL) !== 0) return { message: data.content ?? "", posted: false };
-  await post(data.content ?? "", data.components, res.files);
+
+  if (res.type === ResponseType.UPDATE_MESSAGE) {
+    // Join or Start: update the lobby message in the chat, like pressing its button would.
+    const game = await ctx.store.getGame(String((action as { game: string }).game));
+    const message = action.action === "join" ? "You're in! The host starts the game." : "The game is on!";
+    if (game?.message_id) {
+      await edit(game.message_id, data.content ?? "", data.components);
+      return { message, posted: true };
+    }
+    // Lobbies from before the board existed: we don't know which message to update.
+    if (action.action === "start") {
+      await post(data.content ?? "", data.components, undefined);
+      return { message, posted: true };
+    }
+    return { message, posted: false };
+  }
+
+  // A new vs lobby: remember its message so Join and Start on the board can update it.
+  const remember =
+    action.action === "vs"
+      ? async (messageId: string) => {
+          const lobby = await ctx.store.getSharedGame(channelId);
+          if (lobby?.status === "lobby" && lobby.host_id === user.id) await ctx.store.setMessageId(lobby.id, messageId);
+        }
+      : undefined;
+  await post(data.content ?? "", data.components, res.files, remember);
   return { message: data.content ?? "", posted: true };
 }
 
@@ -379,13 +431,20 @@ export async function handleApi(
       channel,
       appId,
       body,
-      async (content, components, files) => {
+      async (content, components, files, posted) => {
         if (!botToken) {
           console.warn("DISCORD_BOT_TOKEN isn't set, so guesses from the board aren't posted in the channel");
           return;
         }
         // Posted in the background, in order, so the board feels instant.
-        posts.push(() => postToChannel(botToken, channel, { content, components }, files ?? []));
+        posts.push(async () => {
+          const id = await postToChannel(botToken, channel, { content, components }, files ?? []);
+          if (id && posted) await posted(id);
+        });
+      },
+      async (messageId, content, components) => {
+        if (!botToken) return;
+        posts.push(() => editChannelMessage(botToken, channel, messageId, { content, components }));
       },
     );
     ctx.waitUntil(

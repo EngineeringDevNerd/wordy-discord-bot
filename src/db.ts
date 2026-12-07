@@ -33,6 +33,8 @@ export interface Game {
   multi: number;
   /** How many guesses this game allows. */
   max_guesses: number;
+  /** The chat message showing a vs lobby, once known. */
+  message_id?: string | null;
 }
 
 /** The game's secret word(s): one, or 4 for Multi. */
@@ -168,6 +170,11 @@ export class Store {
       .bind(gameId, userId, now)
       .run();
     return res.meta.changes > 0;
+  }
+
+  /** Remember which chat message shows this game's lobby. */
+  async setMessageId(gameId: string, messageId: string): Promise<void> {
+    await this.db.prepare(`UPDATE games SET message_id = ? WHERE id = ?`).bind(messageId, gameId).run();
   }
 
   /** Move a vs lobby to active. Returns false if it wasn't in the lobby any more. */

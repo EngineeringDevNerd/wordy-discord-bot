@@ -24,16 +24,21 @@ function world() {
     handleCommand(ctx(interaction(user, "wordy", [{ name: sub, type: 1, options: Object.entries(values).map(([name, value]) => ({ name, type: 3, value })) }])));
   const act = async (user: typeof alice, action: Action, channel = "chan") => {
     const posts: Array<{ content: string; components?: unknown[]; files: number }> = [];
+    const edits: Array<{ id: string; content: string; components?: unknown[] }> = [];
     const later: Array<() => Promise<unknown>> = [];
     const res = await runAction(
       { store, dailySalt: "", timeZone: "America/Chicago", later: (t) => later.push(t), now: NOW },
       user, "guild", channel, "app", action,
-      async (content, components, files) => {
+      async (content, components, files, posted) => {
         posts.push({ content, components, files: files?.length ?? 0 });
+        await posted?.(`msg${posts.length}`);
+      },
+      async (id, content, components) => {
+        edits.push({ id, content, components });
       },
     );
     for (const t of later) await t();
-    return { res, posts };
+    return { res, posts, edits };
   };
   const state = (user: typeof alice) => boardState(store, user, "chan", NOW);
   return { store, slash, act, state, ctx };
@@ -194,5 +199,55 @@ describe("vs on the board", () => {
     await w.slash("alice", "end");
     expect((await w.store.getGame(gameId))!.status).toBe("finished");
     expect((await w.state(bob)).games).toHaveLength(0);
+  });
+});
+
+describe("starting collab and vs from the board", () => {
+  it("starts a collab game and posts it in the channel", async () => {
+    const w = world();
+    const r = await w.act(alice, { action: "collab", multi: true });
+    expect(r.res.posted).toBe(true);
+    expect(r.posts[0].content).toContain("**Collaborative game started** by <@alice>");
+    const g = (await w.state(bob)).games[0];
+    expect(g).toMatchObject({ mode: "collab", multi: true, source: "random", canGuess: true });
+
+    // Only one shared game per channel.
+    const again = await w.act(bob, { action: "vs", source: "daily" });
+    expect(again.res.posted).toBe(false);
+    expect(again.res.message).toContain("already a collaborative game");
+  });
+
+  it("opens a vs lobby, then Join and Start on the board update the lobby message", async () => {
+    const w = world();
+    const open = await w.act(alice, { action: "vs", source: "random", hard: true });
+    expect(open.posts[0].content).toContain("**Vs game lobby** hosted by <@alice>");
+    expect(JSON.stringify(open.posts[0].components)).toContain("vs_join:");
+    const lobby = (await w.state(alice)).games[0];
+    expect(lobby).toMatchObject({ mode: "vs", status: "lobby", hard: true, joined: true });
+    expect((await w.store.getGame(lobby.id))!.message_id).toBe("msg1");
+
+    // Only the host can start, and not alone.
+    expect((await w.act(alice, { action: "start", game: lobby.id })).res.message).toContain("at least 2 players");
+
+    const join = await w.act(bob, { action: "join", game: lobby.id });
+    expect(join.res.message).toContain("You're in");
+    expect(join.edits).toEqual([expect.objectContaining({ id: "msg1", content: expect.stringContaining("<@bob>") })]);
+    expect((await w.act(bob, { action: "join", game: lobby.id })).res.message).toContain("already in");
+    expect((await w.act(bob, { action: "start", game: lobby.id })).res.message).toContain("Only the host");
+
+    const start = await w.act(alice, { action: "start", game: lobby.id });
+    expect(start.edits[0].content).toContain("**Vs game is on!**");
+    expect(JSON.stringify(start.edits[0].components)).toContain('"custom_id":"open"');
+    expect((await w.state(bob)).games[0]).toMatchObject({ status: "active", canGuess: true });
+  });
+
+  it("posts the start message when it doesn't know the lobby message", async () => {
+    const w = world();
+    const lobby = await w.slash("alice", "vs", { word: "random" });
+    const gameId = JSON.stringify(lobby.data?.components).match(/vs_join:([\w-]+)/)![1];
+    await w.act(bob, { action: "join", game: gameId });
+    const start = await w.act(alice, { action: "start", game: gameId });
+    expect(start.edits).toHaveLength(0);
+    expect(start.posts[0].content).toContain("**Vs game is on!**");
   });
 });

@@ -7,7 +7,7 @@ import {
 } from "./game";
 import { STALE_MS, Store, TEAM, answersOf, variantOf, type Board, type CollabGameResult, type CollabType, type Game, type Mode } from "./db";
 import {
-  ResponseType, button, canModerate, followUp, getChannelId, getUser, readOptions, reply, row, updateMessage,
+  ResponseType, button, canModerate, followUp, originalMessageId, getChannelId, getUser, readOptions, reply, row, updateMessage,
   type FileUpload, type Interaction, type Reply,
 } from "./discord";
 import { boardPicture, multiPicture, statsPicture } from "./image";
@@ -302,6 +302,14 @@ async function startShared(ctx: Ctx, mode: "collab" | "vs", setup: Setup): Promi
 
   const game = newGame(ctx, "vs", setup, "lobby");
   if (!(await ctx.store.createGame(game, user.id))) return alreadyRunning((await ctx.store.getSharedGame(channelId))?.mode ?? "vs");
+  // Remember the lobby message, so joining or starting from the pop-up board can update it.
+  // (The board posts lobbies itself and records the id there.)
+  if (!ctx.publish) {
+    ctx.later(async () => {
+      const id = await originalMessageId(ctx.interaction);
+      if (id) await ctx.store.setMessageId(game.id, id);
+    });
+  }
   return reply(lobbyText(game, [user.id]), { components: lobbyButtons(game.id) });
 }
 
